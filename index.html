@@ -608,21 +608,6 @@
     }
 
     // 文字
-    if (game.party > 0) {
-      const el = PARTY_LEN - game.party;     // はじまってからの秒
-      if (el < 2.5) {
-        const s = MIN * 0.13 * (0.7 + 0.3 * Math.min(1, el * 3)) * (1 + 0.04 * Math.sin(el * 12));
-        ctx.globalAlpha = Math.min(1, el * 4, (2.5 - el) * 2);
-        text("ごほうびタイム！", W / 2, H / 2 + s * 0.8, s, "#ffe08a");
-        text("ごほうびタイム！", W / 2, H / 2 - s * 0.8, s, "#ffe08a", Math.PI);
-      } else {
-        const s = MIN * 0.055;
-        ctx.globalAlpha = Math.min(1, el - 2.5, game.party) * (0.75 + 0.25 * Math.sin(el * 5));
-        text("ごほうびタイム！", W / 2, H - s * 1.1, s, "#ffe08a");
-        text("ごほうびタイム！", W / 2, s * 1.1, s, "#ffe08a", Math.PI);
-      }
-      ctx.globalAlpha = 1;
-    }
     // しばらくだれも来ないときは、玉のそばに足あとを出して「ふんでね」
     if (game.t - game.lastPop > 12) {
       const idle = game.t - game.lastPop, cyc = idle % 8;
