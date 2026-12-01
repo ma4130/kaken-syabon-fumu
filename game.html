@@ -34,6 +34,17 @@
   #camPreview { width: 100%; aspect-ratio: 4 / 3; background: #000; border-radius: 8px; display: block; margin-top: 6px; }
   .note { font-size: 12px; color: rgba(255,255,255,0.65); margin: 4px 0; }
   #camStatus { font-size: 13px; color: #ffe08a; min-height: 1.2em; }
+  #manual { position: fixed; inset: 0; background: #000; z-index: 20; display: none; touch-action: none; user-select: none; }
+  #manual.open { display: block; }
+  #manual .mark { position: absolute; width: 12vmin; height: 12vmin; margin: -6vmin 0 0 -6vmin; border-radius: 50%;
+    display: grid; place-items: center; color: #000; font: bold 7vmin sans-serif; }
+  #mView { position: absolute; left: 50%; top: 44%; transform: translate(-50%, -50%); background: #222; }
+  #mView video { width: 100%; height: 100%; display: block; object-fit: fill; }
+  #mSvg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  #mSvg g { cursor: grab; }
+  #mBar { position: absolute; left: 50%; bottom: 1.5vh; transform: translateX(-50%); width: 62vw; text-align: center; font-size: 14px; }
+  #mBar .row { justify-content: center; margin: 4px 0; }
+  #mMsg { color: #ffe08a; }
   body.calib #gear, body.calib #panel { display: none !important; }
 </style>
 </head>
@@ -72,10 +83,11 @@
     <button class="btn" id="restartBtn" type="button">はじめにもどる</button></div>
 
   <h3>カメラで足を見つける</h3>
-  <p class="note">床と投影が映るようにカメラを置き、「カメラを使う」→「自動で位置合わせ」。部屋は暗めがおすすめです。</p>
+  <p class="note">床と投影が映るようにカメラを置き、「カメラを使う」→「自動で位置合わせ」。うまくいかないときは「手動で位置合わせ」。部屋は暗めがおすすめです。</p>
   <div class="row"><button class="btn" id="camBtn" type="button">カメラを使う</button>
     <select id="camSelect"></select></div>
   <div class="row"><button class="btn" id="calibBtn" type="button">自動で位置合わせ</button>
+    <button class="btn" id="manualBtn" type="button">手動で位置合わせ</button>
     <button class="btn" id="resetMapBtn" type="button">位置合わせを消す</button></div>
   <div class="row"><label>かんど</label><input type="range" id="sens" min="1" max="100"><span id="sensVal"></span></div>
   <div class="row"><label>左右反転</label>
@@ -84,6 +96,16 @@
   <div id="camStatus"></div>
   <canvas id="camPreview" width="320" height="240"></canvas>
   <p class="note">プレビューの水色は足として見つけた動き、黄色の点は位置合わせの点です。<br>キー：S せってい ／ F 全画面 ／ R はじめにもどる</p>
+</div>
+
+<div id="manual">
+  <div id="mView"><video muted playsinline></video><svg id="mSvg"></svg></div>
+  <div id="mBar">
+    <div id="mMsg"></div>
+    <div class="row"><button class="btn" id="mSave" type="button">これで決定</button>
+      <button class="btn" id="mReset" type="button">点をならべなおす</button>
+      <button class="btn" id="mCancel" type="button">やめる</button></div>
+  </div>
 </div>
 
 <script>
@@ -596,7 +618,7 @@
   const prevCv = $("camPreview"), pctx = prevCv.getContext("2d");
   let stream = null, prevGray = null;
   const calib = { dot: null, running: false, H: null, pts: null };
-  try { const h = JSON.parse(localStorage.getItem("syabonFumuHomography") || "null"); if (h && h.H) { calib.H = h.H; calib.pts = h.pts; } } catch (e) {}
+  try { const h = JSON.parse(localStorage.getItem("syabonFumuHomography") || "null"); if (h && h.H) { calib.H = h.H; calib.pts = h.pts; calib.ref = h.ref || null; } } catch (e) {}
 
   // 画面を GX×GY のマスに分けて、マスごとの動きの量を見る
   const GX = 40;
@@ -720,7 +742,7 @@
   $("camBtn").addEventListener("click", () => { unlockAudio(); stream ? (stopCamera(), $("camStatus").textContent = "") : startCamera(); });
   $("camSelect").addEventListener("change", () => { S.camId = $("camSelect").value; save(); if (stream) startCamera(); });
   $("resetMapBtn").addEventListener("click", () => {
-    calib.H = null; calib.pts = null; cellCache = null;
+    calib.H = null; calib.pts = null; calib.ref = null; cellCache = null;
     try { localStorage.removeItem("syabonFumuHomography"); } catch (e) {}
     $("camStatus").textContent = "位置合わせを消しました（カメラの映像＝画面全体として使います）";
   });
@@ -759,7 +781,7 @@
         const Hm = solveH(found, CAL_PTS);
         if (!Hm) { $("camStatus").textContent = "点の位置がおかしいようです。カメラの向きを変えてもう一度。"; }
         else {
-          calib.H = Hm; calib.pts = found; cellCache = null;
+          calib.H = Hm; calib.pts = found; calib.ref = null; cellCache = null;
           try { localStorage.setItem("syabonFumuHomography", JSON.stringify({ H: Hm, pts: found })); } catch (e) {}
           $("camStatus").textContent = "位置合わせしました。床をふんで、プレビューと玉が割れるか確かめてください。";
         }
@@ -770,6 +792,122 @@
     }
   }
   $("calibBtn").addEventListener("click", autoCalibrate);
+
+  // ---------- 手動の位置合わせ ----------
+  // 画面の四すみに色つきの番号を映し、カメラ映像の中の同じ番号の場所へ点をドラッグしてもらう
+  const MAN_PTS = [{ x: 0.08, y: 0.12 }, { x: 0.92, y: 0.12 }, { x: 0.92, y: 0.88 }, { x: 0.08, y: 0.88 }];
+  const MAN_COL = ["#ff6b6b", "#ffe14d", "#5dff8f", "#6bb8ff"];
+  const man = { pts: null, sel: 0, drag: false };
+  const mBox = $("manual"), mView = $("mView"), mSvg = $("mSvg"), mVideo = mView.querySelector("video");
+  MAN_PTS.forEach((p, i) => {
+    const d = document.createElement("div");
+    d.className = "mark"; d.textContent = i + 1;
+    d.style.cssText = `left:${p.x * 100}%;top:${p.y * 100}%;background:${MAN_COL[i]}`;
+    mBox.appendChild(d);
+  });
+  const M_HELP = "カメラ映像に映っている番号に、同じ番号の点をドラッグして合わせてください（1〜4 でえらび、矢印キーで細かく動かせます）";
+  // 4つの点がねじれずに四角形になっているか（左右が裏返しのカメラもOK）
+  function quadOK(q) {
+    let sign = 0;
+    for (let i = 0; i < 4; i++) {
+      const a = q[i], b = q[(i + 1) % 4], c = q[(i + 2) % 4];
+      const z = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+      if (Math.abs(z) < 0.002 || (sign && Math.sign(z) !== sign)) return false;
+      sign = Math.sign(z);
+    }
+    return true;
+  }
+  const manDefault = () => [{ x: 0.2, y: 0.2 }, { x: 0.8, y: 0.2 }, { x: 0.8, y: 0.8 }, { x: 0.2, y: 0.8 }];
+  function manLayout() {
+    const ar = (video.videoWidth || 4) / (video.videoHeight || 3);
+    const w = Math.min(innerWidth * 0.74, innerHeight * 0.72 * ar);
+    mView.style.width = w + "px"; mView.style.height = w / ar + "px";
+    manDraw();
+  }
+  function manDraw() {
+    if (!man.pts) return;
+    const w = mView.clientWidth, h = mView.clientHeight;
+    const ok = quadOK(man.pts);
+    let out = "";
+    const Hi = ok && solveH(MAN_PTS, man.pts);          // 画面 → カメラ：画面のふちがどこに見えるはずか
+    if (Hi) {
+      const c = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => applyH(Hi, x, y));
+      out += `<polygon points="${c.map(([x, y]) => x * w + "," + y * h).join(" ")}" fill="rgba(127,214,255,.12)" stroke="#fff" stroke-width="2" stroke-dasharray="8 5" pointer-events="none"/>`;
+    }
+    man.pts.forEach((p, i) => {
+      const x = p.x * w, y = p.y * h;
+      out += `<g data-i="${i}"><circle cx="${x}" cy="${y}" r="24" fill="rgba(0,0,0,.01)" stroke="${MAN_COL[i]}" stroke-width="${i === man.sel ? 6 : 3}"/>`
+        + `<path d="M${x - 8} ${y}h16M${x} ${y - 8}v16" stroke="${MAN_COL[i]}" stroke-width="2"/>`
+        + `<text x="${x + 24}" y="${y - 20}" fill="${MAN_COL[i]}" stroke="#000" stroke-width="4" paint-order="stroke" font-size="24" font-weight="bold">${i + 1}</text></g>`;
+    });
+    mSvg.innerHTML = out;
+    $("mMsg").textContent = ok ? M_HELP : "点がねじれているか、近すぎます。番号の場所を見なおしてください";
+    $("mSave").disabled = !ok;
+  }
+  function manMove(i, x, y) {
+    man.pts[i] = { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) };
+    manDraw();
+  }
+  function manOpen() {
+    if (!stream) { $("camStatus").textContent = "先に「カメラを使う」を押してください"; return; }
+    if (calib.running) return;
+    calib.running = true;                                // 合わせているあいだは足の検出を止める
+    document.body.classList.add("calib");
+    // 前の位置合わせがあれば、そこから直せるようにする
+    let start = null;
+    if (calib.H && calib.pts) {
+      const Hi = solveH(calib.ref || CAL_PTS, calib.pts);
+      const q = Hi && MAN_PTS.map((p) => { const [x, y] = applyH(Hi, p.x, p.y); return { x, y }; });
+      if (q && q.every((p) => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1) && quadOK(q)) start = q;
+    }
+    man.pts = start || manDefault(); man.sel = 0; man.drag = false;
+    mVideo.srcObject = stream; mVideo.play().catch(() => {});
+    mBox.classList.add("open");
+    manLayout();
+  }
+  function manClose(msg) {
+    mBox.classList.remove("open"); mVideo.srcObject = null; man.pts = null; man.drag = false;
+    calib.running = false; prevGray = null; motion.fill(0); touches.clear();
+    document.body.classList.remove("calib"); panel.classList.add("open");
+    $("camStatus").textContent = msg;
+  }
+  function manSave() {
+    if (!man.pts || !quadOK(man.pts)) return;
+    const Hm = solveH(man.pts, MAN_PTS);
+    if (!Hm) return;
+    calib.H = Hm; calib.pts = man.pts; calib.ref = MAN_PTS; cellCache = null;
+    let stored = true;
+    try { localStorage.setItem("syabonFumuHomography", JSON.stringify({ H: Hm, pts: calib.pts, ref: MAN_PTS })); } catch (e) { stored = false; }
+    manClose(stored ? "手動で位置合わせしました。床をふんで確かめてください。" : "位置合わせしましたが、このブラウザには保存できませんでした。");
+  }
+  $("manualBtn").addEventListener("click", manOpen);
+  $("mSave").addEventListener("click", manSave);
+  $("mCancel").addEventListener("click", () => manClose("手動の位置合わせをやめました（前の設定のままです）"));
+  $("mReset").addEventListener("click", () => { man.pts = manDefault(); manDraw(); });
+  addEventListener("resize", () => { if (man.pts) manLayout(); });
+  mView.addEventListener("pointerdown", (e) => {
+    const g = e.target.closest("g"); if (!g || man.drag) return;
+    man.sel = +g.dataset.i;
+    const r = mView.getBoundingClientRect(), p = man.pts[man.sel];
+    man.drag = { id: e.pointerId, dx: p.x - (e.clientX - r.left) / r.width, dy: p.y - (e.clientY - r.top) / r.height };
+    manDraw();
+  });
+  addEventListener("pointermove", (e) => {
+    if (!man.drag || man.drag.id !== e.pointerId) return;
+    const r = mView.getBoundingClientRect();
+    manMove(man.sel, (e.clientX - r.left) / r.width + man.drag.dx, (e.clientY - r.top) / r.height + man.drag.dy);
+  });
+  for (const t of ["pointerup", "pointercancel"]) addEventListener(t, (e) => { if (man.drag && man.drag.id === e.pointerId) man.drag = false; });
+  // 開いているあいだは、ゲームのキー操作より先に受けとる
+  addEventListener("keydown", (e) => {
+    if (!man.pts) return;
+    e.stopImmediatePropagation();
+    const step = e.shiftKey ? 0.02 : 0.002, p = man.pts[man.sel];
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (d) { e.preventDefault(); manMove(man.sel, p.x + d[0] * step, p.y + d[1] * step); }
+    else if (/^[1-4]$/.test(e.key)) { man.sel = +e.key - 1; manDraw(); }
+    else if (e.key === "Escape") $("mCancel").click();
+  }, true);
 
   // 射影変換（カメラ座標 → 画面座標 0..1）
   function solveH(src, dst) {
@@ -847,7 +985,7 @@
           if (((gx + 0.5) * cw - x) ** 2 + ((gy + 0.5) * ch - y) ** 2 < r * r) motion[gy * GX + gx] = 1;
         applyMotion(); applyMotion(); motion.fill(0);
       },
-      solveH, applyH, game,
+      solveH, applyH, game, calib, man,
     };
     // ?test&auto=play / end : スクリーンショット確認用にその場面まで進める
     const auto = (location.search.match(/auto=(\w+)/) || [])[1];
