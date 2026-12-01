@@ -5,6 +5,7 @@
 - **index.html … 映しっぱなし用**（公開URL: https://ma4130.github.io/kaken-syabon-fumu/ ）
   スタートも終わりもなく、いつ来てもすぐ遊べます。数は画面に出しません。
   みんなで50こ割るごとに「ごほうびタイム」（5秒）：BGM がゆったりオルゴールから はやいおまつりの曲に変わり、背景がにじいろに光って色がまわり、玉の数が2倍以上に増え、紙ふぶきがふりつづけます。
+  30秒ごとに10秒間、玉がぜんぶ同じ1色になります（色は毎回変わり、ごほうびタイム中はなりません）。
   しばらくだれも来ないと、玉のそばに「ふんでね」と足あとが出ます。
   画面が暗くならないようにし（Wake Lock）、前にカメラを使っていたら開いたときに自動でカメラを始めます。BGM は設定で消せます。
 - **game.html … 時間つきのゲーム版**（「ふんで スタート！」→ 60秒 → 結果）
@@ -39,4 +40,4 @@
 
 ## テスト
 
-URL に `?test` をつけると `window.__fumu`（step(x,y) / motion(x,y,r) / tick(秒) / state / reset）が使えます。`?test&auto=play|party|idle` でその場面まで進みます（game.html は start と `auto=play|end`）。
+URL に `?test` をつけると `window.__fumu`（step(x,y) / motion(x,y,r) / tick(秒) / state / reset）が使えます。`?test&auto=play|party|idle|mono` でその場面まで進みます（game.html は start と `auto=play|end`）。

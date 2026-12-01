@@ -82,7 +82,7 @@
       <button data-v="0">オフ</button><button data-v="1">オン</button>
     </span>
     <span class="note">床センサーがマウス移動として届くとき「オン」</span></div>
-  <p class="note">映しっぱなし用：スタートも終わりもありません。みんなで50こ割るごとに「ごほうびタイム」（5秒：BGM がはやくなり、まわりがにじいろに光り、玉がいっぱい）。<br>音はブラウザのきまりで、開いたあと1回だけ画面をタッチ（またはキーを押す）と鳴るようになります。<br>時間つきのゲーム版は game.html。</p>
+  <p class="note">映しっぱなし用：スタートも終わりもありません。みんなで50こ割るごとに「ごほうびタイム」（5秒：BGM がはやくなり、まわりがにじいろに光り、玉がいっぱい）。30秒ごとに10秒間、玉がぜんぶ同じ1色になります。<br>音はブラウザのきまりで、開いたあと1回だけ画面をタッチ（またはキーを押す）と鳴るようになります。<br>時間つきのゲーム版は game.html。</p>
   <div class="row"><button class="btn" id="fsBtn" type="button">全画面</button>
     <button class="btn" id="restartBtn" type="button">かずを 0 にもどす</button></div>
 
@@ -290,7 +290,7 @@
   // ---------- ゲームの中身 ----------
   const rand = (a, b) => a + Math.random() * (b - a);
   const HUES = [195, 330, 50, 140, 270, 20, 175];
-  const game = { state: "play", partyN: 0, partyMix: 0, lastPop: -999, party: 0, nextParty: 50, t: 0, stateT: 0, count: 0, timeLeft: 0, bubbles: [], fx: [], dots: [], startBubble: null, spawnWait: 0 };
+  const game = { state: "play", monoT: 0, monoOn: false, monoMix: 0, monoN: -1, monoHue: 195, partyN: 0, partyMix: 0, lastPop: -999, party: 0, nextParty: 50, t: 0, stateT: 0, count: 0, timeLeft: 0, bubbles: [], fx: [], dots: [], startBubble: null, spawnWait: 0 };
   let nextId = 1;
 
   function targetCount() {
@@ -342,15 +342,15 @@
     for (let k = 0; k < n; k++) {
       const a = (k / n) * Math.PI * 2 + rand(-0.2, 0.2), s = rand(0.9, 1.6) * b.r * 2.2;
       game.fx.push({ type: "drop", x: b.x + Math.cos(a) * b.r * 0.8, y: b.y + Math.sin(a) * b.r * 0.8,
-        vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.55, max: 0.55, hue: b.kind === "rainbow" ? (k * 40) % 360 : b.hue, s: rand(0.05, 0.1) * b.r });
+        vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.55, max: 0.55, hue: game.monoOn ? game.monoHue : b.kind === "rainbow" ? (k * 40) % 360 : b.hue, s: rand(0.05, 0.1) * b.r });
     }
-    game.fx.push({ type: "ring", x: b.x, y: b.y, r: b.r, life: 0.4, max: 0.4, hue: b.hue });
+    game.fx.push({ type: "ring", x: b.x, y: b.y, r: b.r, life: 0.4, max: 0.4, hue: game.monoOn ? game.monoHue : b.hue });
     if (b.counts) {
       game.count++;
       game.lastPop = game.t;
       if (game.count >= game.nextParty) { game.nextParty += PARTY_EVERY; startParty(); }
     }
-    if (b.kind === "gold") {
+    if (b.kind === "gold" && !game.monoOn) {
       for (let k = 0; k < 10; k++) game.fx.push({ type: "star", x: b.x, y: b.y, vx: rand(-1, 1) * b.r * 3, vy: rand(-1, 1) * b.r * 3,
         life: 1.1, max: 1.1, s: b.r * rand(0.15, 0.28), rot: rand(0, 6) });
     }
@@ -372,6 +372,21 @@
   const PARTY_EVERY = 50;     // この数だけ割れるごとに「ごほうびタイム」
   const PARTY_LEN = 5;        // ごほうびタイムの長さ（秒）
   const IDLE_RESET = 40;      // だれも割らない時間がこれだけ続いたら、かずを 0 にもどす
+  const MONO_EVERY = 30;      // ふだんの色がこれだけ続いたら（秒）
+  const MONO_LEN = 10;        // このあいだ、玉がぜんぶ同じ1色になる（秒）
+  const MONO_HUES = [330, 195, 48, 140, 270, 20];   // ピンク→水色→黄→緑→むらさき→オレンジ
+  function updateMono(dt) {
+    if (game.party > 0) { game.monoOn = false; game.monoT = 0; }     // ごほうびタイムが優先
+    else {
+      game.monoT += dt;
+      if (game.monoT >= (game.monoOn ? MONO_LEN : MONO_EVERY)) {
+        game.monoT = 0; game.monoOn = !game.monoOn;
+        if (game.monoOn) { game.monoN++; game.monoHue = MONO_HUES[game.monoN % MONO_HUES.length]; }
+      }
+    }
+    // 1秒かけて色を切りかえる（カメラが足とまちがえないように）
+    game.monoMix = Math.max(0, Math.min(1, game.monoMix + (game.monoOn ? dt : -dt)));
+  }
   function resetCount() { game.count = 0; game.nextParty = PARTY_EVERY; game.party = 0; }
   function startParty() {
     game.party = PARTY_LEN;   // このあいだ、玉がいっぱい・色が変わる・BGM が変わる
@@ -386,6 +401,7 @@
     game.t += dt; game.stateT += dt;
     const st = game.state;
     if (game.party > 0) game.party -= dt;
+    updateMono(dt);
     // 0→1 でゆっくり切りかえる（色・BGM）。カメラがだまされないように1.5秒かける
     game.partyMix += ((game.party > 0.8 ? 1 : 0) - game.partyMix) * Math.min(1, dt / 1.5 * 2.5);
     if (game.count > 0 && game.t - game.lastPop > IDLE_RESET) resetCount();
@@ -458,11 +474,11 @@
   }
 
   // ---------- 描く ----------
-  function drawBubble(b, scale = 1) {
+  function drawBubble(b, scale = 1, mul = 1) {
     const g = Math.min(1, b.grow), e = 1 - (1 - g) ** 3;
     const r = b.r * e * scale;
     if (r < 1) return;
-    const alpha = Math.min(1, g * 1.2);
+    const alpha = Math.min(1, g * 1.2) * mul;
     const sx = 1 + Math.sin(b.ph * 2.3) * 0.035, sy = 1 - Math.sin(b.ph * 2.3) * 0.035;
     ctx.save();
     ctx.translate(b.x, b.y); ctx.scale(sx, sy);
@@ -488,7 +504,7 @@
     ctx.beginPath(); ctx.arc(0, 0, r * 0.97, 0, Math.PI * 2); ctx.stroke();
     // にじのつや
     ctx.lineWidth = r * 0.05;
-    ctx.strokeStyle = `hsla(${(h + 120) % 360},90%,80%,0.35)`;
+    ctx.strokeStyle = `hsla(${b.mono ? h : (h + 120) % 360},90%,80%,0.35)`;
     ctx.beginPath(); ctx.arc(0, 0, r * 0.86, Math.PI * 0.1, Math.PI * 0.75); ctx.stroke();
     // ひかり
     ctx.fillStyle = "rgba(255,255,255,0.75)";
@@ -503,7 +519,7 @@
         else { ctx.beginPath(); ctx.arc(sx2 * r * 0.28, 0, r * 0.08, 0, Math.PI * 2); ctx.fill(); }
       }
       ctx.beginPath(); ctx.arc(0, r * 0.14, r * 0.17, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
-      ctx.fillStyle = "rgba(255,120,150,0.35)";
+      ctx.fillStyle = b.mono ? `hsla(${h},90%,70%,0.35)` : "rgba(255,120,150,0.35)";
       for (const sx2 of [-1, 1]) { ctx.beginPath(); ctx.arc(sx2 * r * 0.48, r * 0.18, r * 0.09, 0, Math.PI * 2); ctx.fill(); }
     }
     if (b.kind === "gold") {
@@ -573,7 +589,11 @@
       ctx.fillStyle = `rgba(160,210,255,${0.08 + 0.06 * Math.sin(game.t * 0.5 + d.p)})`;
       ctx.beginPath(); ctx.arc(d.x * W, ((d.y - game.t * d.v) % 1 + 1) % 1 * H, d.s * MIN, 0, Math.PI * 2); ctx.fill();
     }
-    for (const b of game.bubbles) drawBubble(b);
+    const mm = game.monoMix;
+    for (const b of game.bubbles) {
+      if (mm < 1) drawBubble(b, 1, 1 - mm);
+      if (mm > 0) drawBubble({ ...b, hue: game.monoHue, kind: "normal", mono: true }, 1, mm);
+    }
 
     // スタートの玉
     const sb = game.startBubble;
@@ -1076,6 +1096,7 @@
     if (auto) {
       __fumu.tick(4);
       if (auto === "idle") __fumu.tick(10.5);
+      else if (auto === "mono") __fumu.tick(MONO_EVERY - 2);
       else {
         for (const b of game.bubbles.slice(0, 5)) hitAt(b.x, b.y);
         if (auto === "party") { game.count = PARTY_EVERY - 1; hitAt(game.bubbles[0].x, game.bubbles[0].y); }
